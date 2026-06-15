@@ -4,6 +4,27 @@ from PIL import Image
 from ctypes import sizeof, c_float, c_void_p
 import pyrr
 
+"""Fonction permettant le comptage de points"""
+def draw_text_to_texture(text, width=256, height=64):
+    """ Génère une texture OpenGL contenant le texte spécifié """
+    from PIL import ImageDraw, ImageFont
+    # Créer une image transparente
+    im = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    
+    # Utiliser une police par défaut (ou un fichier .ttf si vous en avez un)
+    try:
+        font = ImageFont.load_default()
+    except IOError:
+        font = None
+        
+    # Dessiner le texte en blanc avec une petite ombre noire
+    draw.text((12, 12), text, fill=(0, 0, 0, 255), font=font)
+    draw.text((10, 10), text, fill=(255, 255, 255, 255), font=font)
+    
+    # Retourner les octets pour OpenGL
+    return im.width, im.height, im.tobytes()
+
 def load_to_gpu(sommets, index):
     """ Charge les sommets dans la carte graphique """
 

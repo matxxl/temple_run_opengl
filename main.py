@@ -24,6 +24,12 @@ class Game(object):
         self.obstacles = []
         self.program_id = None
 
+        self.is_fullscreen = True  # On démarre en plein écran
+        #Dimensions de la fenêtre lorsqu'on la met en fenêtré (qu'on appuie sur F11)
+        self.windowed_width = 1280
+        self.windowed_height = 720
+        self.windowed_pos = (100, 100)
+
         self.window = self.init_window()
         self.init_context()
         self.init_programs()
@@ -219,6 +225,14 @@ class Game(object):
             for obs in self.obstacles:
                 obs.draw()
 
+            # À la fin de votre fonction run() dans main.py, juste avant glfw.swap_buffers(self.window) :
+            if self.etat == 'JEU':
+                glfw.set_window_title(self.window, f"Temple Run - OpenGL | SCORE: {int(self.score)}")
+            elif self.etat == 'FIN':
+                glfw.set_window_title(self.window, f"GAME OVER ! SCORE FINAL: {int(self.score)} - Appuyez sur ESPACE")
+            else:
+                glfw.set_window_title(self.window, "Temple Run - OpenGL | Menu Principal")
+
             glfw.swap_buffers(self.window)
             glfw.poll_events()
     
@@ -227,7 +241,38 @@ class Game(object):
         if key == glfw.KEY_ESCAPE and action == glfw.PRESS:
             glfw.set_window_should_close(win, glfw.TRUE)
 
-        # La touche magique "Espace"
+        #Touche F11 pour passer de fenêtré à plein écran
+        if key == glfw.KEY_F11 and action == glfw.PRESS:
+            monitor = glfw.get_primary_monitor()
+            mode = glfw.get_video_mode(monitor)
+
+            if self.is_fullscreen:
+                # Passer en mode fenêtré
+                glfw.set_window_monitor(
+                    win, None, 
+                    self.windowed_pos[0], self.windowed_pos[1], 
+                    self.windowed_width, self.windowed_height, 
+                    glfw.DONT_CARE
+                )
+                self.is_fullscreen = False
+            else:
+                # Sauvegarder la position/taille fenêtrée actuelle avant de basculer
+                self.windowed_pos = glfw.get_window_pos(win)
+                self.windowed_width, self.windowed_height = glfw.get_window_size(win)
+                # Passer en plein écran
+                glfw.set_window_monitor(
+                    win, monitor, 
+                    0, 0, 
+                    mode.size.width, mode.size.height, 
+                    mode.refresh_rate
+                )
+                self.is_fullscreen = True
+            
+            # On ajuste le Viewport d'OpenGL à la nouvelle taille
+            width, height = glfw.get_framebuffer_size(win)
+            GL.glViewport(0, 0, width, height)
+
+        # La touche "Espace" pour sauter
         if key == glfw.KEY_SPACE and action == glfw.PRESS:
             if self.etat == 'MENU':
                 self.reset_game()
