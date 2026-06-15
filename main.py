@@ -11,13 +11,18 @@ from primitives import create_plan, create_cube, create_sphere
 import random
 
 class Game(object):
-    """ fenêtre GLFW avec openGL """
+    """ Fenêtre GLFW avec openGL """
 
     def __init__(self):
-        self.objets = []
-        self.obstacles = [] # Liste spécifique pour tester les collisions
+        # Machine d'état du jeu
+        self.etat = 'MENU' # États possibles: 'MENU', 'JEU', 'FIN'
+        self.score = 0
+        self.vitesse_base = -15.0 # Vitesse de départ
+        self.last_obs_z = 0.0
+
+        self.sols = []
+        self.obstacles = []
         self.program_id = None
-        self.game_over = False # État du jeu
 
         self.window = self.init_window()
         self.init_context()
@@ -25,156 +30,213 @@ class Game(object):
         self.init_data()
 
     def init_window(self):
-        # initialisation de la librairie glfw et du context opengl associé
+        # Initialisation de la librairie glfw
         glfw.init()
         glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
         glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
         glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, GL.GL_TRUE)
         glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
-        # création et parametrage de la fenêtre
-        glfw.window_hint(glfw.RESIZABLE, False)
-        window = glfw.create_window(800, 800, 'Temple Run - OpenGL', None, None)
-        # parametrage de la fonction de gestion des évènements
+        
+        # --- PASSAGE EN PLEIN ÉCRAN ---
+        monitor = glfw.get_primary_monitor()
+        mode = glfw.get_video_mode(monitor)
+        window = glfw.create_window(mode.size.width, mode.size.height, 'Temple Run - OpenGL', monitor, None)
+        
         glfw.set_key_callback(window, self.key_callback)
         return window
 
     def init_context(self):
-        # activation du context OpenGL pour la fenêtre
         glfw.make_context_current(self.window)
         glfw.swap_interval(1)
-        # affichage des informations sur la version d'OpenGL
-        print("OpenGL version:", GL.glGetString(GL.GL_VERSION).decode('ascii'))
-        print(f"GLSL version: {GL.glGetString(GL.GL_SHADING_LANGUAGE_VERSION).decode('ascii')}")
-
-        # activation de la gestion de la profondeur
         GL.glEnable(GL.GL_DEPTH_TEST)
 
     def init_programs(self):
         self.program_id = create_program_from_file('phong.vert', 'phong.frag')
-        # envoi des données de la camera intrinsèque, elle ne changeront jamais
-        proj = pyrr.Matrix44.perspective_projection(50, 1, 0.5, 100) # Horizon étendu à 100
+        # Horizon étendu pour voir les objets arriver de plus loin
+        proj = pyrr.Matrix44.perspective_projection(50, 1.33, 0.5, 150) 
         send_uniform(self.program_id, "projection", proj)
         
     def init_data(self):
         plan = create_plan()
         cube = create_cube()
 
-        texture_id1 = load_texture('unicorn.jpg') # Texture joueur
-        texture_id2 = load_texture('squirel.jpg') # Texture décor/obstacles
+        texture_joueur = load_texture('unicorn.jpg') 
+        texture_decor = load_texture('squirel.jpg') 
 
-        vao_cube = load_to_gpu(cube[0], cube[1])
-        vao_plan = load_to_gpu(plan[0], plan[1])
+        self.vao_cube = load_to_gpu(cube[0], cube[1])
+        self.vao_plan = load_to_gpu(plan[0], plan[1])
+        
+        # Variables utiles pour ntriangles
+        self.cube_triangles = cube[1].shape[0]
+        self.plan_triangles = plan[1].shape[0]
 
-        # 1. Création du Joueur
+        self.creer_joueur(texture_joueur)
+        self.creer_terrain(texture_decor)
+
+    def creer_joueur(self, texture):
         self.joueur = Objet3D(
             translation=pyrr.Vector4([0, 0.5, 0, 0], dtype=np.float32),
             euler=pyrr.Vector3([0, 0, 0], dtype=np.float32),
-            vao=vao_cube,
-            ntriangles=cube[1].shape[0],
+            vao=self.vao_cube,
+            ntriangles=self.cube_triangles,
             program_id=self.program_id,
-            texture_id=texture_id1)
-        
-        # Le joueur avance constamment en -Z
-        self.joueur.vitesse = pyrr.Vector4([0, 0, -10.0, 0], dtype=np.float32) 
-        self.objets.append(self.joueur)
+            texture_id=texture)
+        self.joueur.vitesse = pyrr.Vector4([0, 0, self.vitesse_base, 0], dtype=np.float32) 
 
-        # 2. Création de la piste (Sol) - Réutilisation intelligente d'objets
-        for i in range(50):
+    def creer_terrain(self, texture):
+        # 1. Le "Pool" de sol (20 plaques suffisent si on les recycle en boucle)
+        for i in range(20):
             sol = Objet3D(
-                translation=pyrr.Vector4([0, 0, -i*5, 0], dtype=np.float32),
+                translation=pyrr.Vector4([0, 0, -i*10, 0], dtype=np.float32),
                 euler=pyrr.Vector3([np.pi/2, 0, 0], dtype=np.float32),
-                scaling=5.0, # Largeur et longueur de la plaque
-                vao=vao_plan,
-                ntriangles=plan[1].shape[0],
+                scaling=10.0, 
+                vao=self.vao_plan,
+                ntriangles=self.plan_triangles,
                 program_id=self.program_id,
-                texture_id=texture_id2)
-            self.objets.append(sol)
+                texture_id=texture)
+            self.sols.append(sol)
 
-        # 3. Création des obstacles
-        for i in range(1, 20):
-            # On place un obstacle tous les 12 mètres environ
+        # 2. Le "Pool" d'obstacles (10 obstacles gérés de manière dynamique)
+        self.last_obs_z = -30.0 # Le premier arrive un peu plus tard
+        for i in range(10):
+            # Espacement aléatoire avec un min (15) pour pouvoir sauter entre deux
+            espacement = random.uniform(15.0, 35.0)
+            self.last_obs_z -= espacement
+            
             obs = Objet3D(
-                translation=pyrr.Vector4([0, 0.5, -i * 12.0, 0], dtype=np.float32),
+                translation=pyrr.Vector4([0, 0.5, self.last_obs_z, 0], dtype=np.float32),
                 euler=pyrr.Vector3([0, 0, 0], dtype=np.float32),
-                vao=vao_cube,
-                ntriangles=cube[1].shape[0],
+                vao=self.vao_cube,
+                ntriangles=self.cube_triangles,
                 program_id=self.program_id,
-                texture_id=texture_id2)
+                texture_id=texture)
             self.obstacles.append(obs)
-            self.objets.append(obs)
+
+    def reset_game(self):
+        """ Réinitialise les variables pour une nouvelle partie """
+        self.score = 0
+        self.etat = 'JEU'
+        self.joueur.translation = pyrr.Vector4([0, 0.5, 0, 0], dtype=np.float32)
+        self.joueur.vitesse = pyrr.Vector4([0, 0, self.vitesse_base, 0], dtype=np.float32)
+        
+        self.last_obs_z = -30.0
+        for obs in self.obstacles:
+            espacement = random.uniform(15.0, 35.0)
+            self.last_obs_z -= espacement
+            obs.translation[2] = self.last_obs_z
+
+    def update_terrain(self):
+        """ Recyclage intelligent des objets qui passent derrière la caméra """
+        if self.etat != 'JEU':
+            return
+
+        # Recyclage du sol
+        for sol in self.sols:
+            if sol.translation[2] > self.joueur.translation[2] + 15:
+                # On le renvoie tout au bout de la file
+                sol.translation[2] -= len(self.sols) * 10.0
+
+        # Recyclage des obstacles
+        for obs in self.obstacles:
+            if obs.translation[2] > self.joueur.translation[2] + 5:
+                espacement = random.uniform(15.0, 35.0)
+                self.last_obs_z -= espacement
+                obs.translation[2] = self.last_obs_z
 
     def dynamic_keys(self, dt):
-        if self.game_over:
+        if self.etat != 'JEU':
             return
 
         # La Caméra suit le joueur
         up = pyrr.Vector4([0, 1, 0, 0], dtype=np.float32)
-        
-        # On place la caméra derrière (Z+4) et au-dessus (Y+2) du joueur
-        cam_pos = self.joueur.translation + pyrr.Vector4([0, 2, 4, 0], dtype=np.float32)
-        
-        # La caméra regarde légèrement au-dessus du joueur pour voir la piste
-        target = self.joueur.translation + pyrr.Vector4([0, 0.5, -2, 0], dtype=np.float32)
-        
+        cam_pos = self.joueur.translation + pyrr.Vector4([0, 3, 5, 0], dtype=np.float32)
+        target = self.joueur.translation + pyrr.Vector4([0, 0.5, -4, 0], dtype=np.float32)
         view = pyrr.Matrix44.look_at(cam_pos[:3], target[:3], up[:3])
         send_uniform(self.program_id, "view", view)
 
     def physique(self, dt):
-        if self.game_over:
+        if self.etat != 'JEU':
             return
 
-        # Gravité assez forte pour un saut dynamique
-        gravity = pyrr.Vector4([0, -30.0, 0, 0], dtype=np.float32)
+        # Augmentation progressive de la difficulté (le joueur accélère)
+        self.joueur.vitesse[2] -= 0.5 * dt 
+        self.score += dt * abs(self.joueur.vitesse[2]) # Le score monte plus vite si tu vas vite !
+
+        # Schéma d'Euler pour la Gravité
+        gravity = pyrr.Vector4([0, -40.0, 0, 0], dtype=np.float32)
         self.joueur.vitesse[1] += gravity[1] * dt
         self.joueur.translation += self.joueur.vitesse * dt
 
-        # Collision avec le sol (y = 0)
-        sizeObject = 0.5  # Le centre du cube est à 0.5
-        if self.joueur.translation[1] < sizeObject:
-            self.joueur.translation[1] = sizeObject
+        # Collision avec le sol
+        if self.joueur.translation[1] < 0.5:
+            self.joueur.translation[1] = 0.5
             self.joueur.vitesse[1] = 0
 
-        # Collision avec les obstacles (approximation par des sphères)
+        # Collision avec les obstacles (approximation radiale)
         for obs in self.obstacles:
             diff = self.joueur.translation - obs.translation
             distance = np.linalg.norm(diff[:3])
             
-            # Si la distance entre les centres est < 1.0 (somme des rayons 0.5 + 0.5)
             if distance < 0.9: 
-                self.game_over = True
-                self.joueur.vitesse[2] = 0 # Le joueur s'arrête net
-                print("GAME OVER ! Tu as heurté un obstacle.")
+                self.etat = 'FIN'
+                print(f"\n{'='*30}")
+                print(f"GAME OVER ! Tu as percuté l'écureuil ! ")
+                print(f"SCORE FINAL : {int(self.score)} ")
+                print("Appuie sur ESPACE pour rejouer ou ECHAP pour quitter.")
+                print(f"{'='*30}\n")
 
     def run(self):
+        print(f"\n{'='*30}")
+        print("TEMPLE RUN - OPENGL")
+        print("Appuie sur ESPACE pour commencer la course !")
+        print(f"{'='*30}\n")
+
         tframe = glfw.get_time()
         while not glfw.window_should_close(self.window):
             now = glfw.get_time()
             dt = now - tframe
             tframe = now
 
-            GL.glClearColor(0.2, 0.3, 0.5, 1.0)
+            # Modification de la couleur d'ambiance selon l'état du jeu
+            if self.etat == 'MENU':
+                GL.glClearColor(0.2, 0.6, 0.8, 1.0) # Écran d'accueil Bleu clair
+            elif self.etat == 'JEU':
+                GL.glClearColor(0.05, 0.1, 0.2, 1.0) # En jeu : Sombre/Nuit
+            elif self.etat == 'FIN':
+                GL.glClearColor(0.8, 0.2, 0.2, 1.0) # Game Over : Rouge
+
             GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
 
-            self.dynamic_keys(dt)
-            self.physique(dt)
+            if self.etat == 'JEU':
+                self.dynamic_keys(dt)
+                self.physique(dt)
+                self.update_terrain()
 
-            for obj in self.objets:
-                obj.draw()
+            # On affiche toujours les éléments pour faire un fond esthétique
+            self.joueur.draw()
+            for sol in self.sols:
+                sol.draw()
+            for obs in self.obstacles:
+                obs.draw()
 
             glfw.swap_buffers(self.window)
             glfw.poll_events()
     
     def key_callback(self, win, key, scancode, action, mods):
+        # Touche Echap pour quitter à tout moment
         if key == glfw.KEY_ESCAPE and action == glfw.PRESS:
             glfw.set_window_should_close(win, glfw.TRUE)
 
-        # Mécanique de saut
+        # La touche magique "Espace"
         if key == glfw.KEY_SPACE and action == glfw.PRESS:
-            if self.game_over:
-                return
-            # On saute seulement si le joueur est au sol
-            if self.joueur.vitesse[1] == 0:
-                self.joueur.vitesse[1] = 12.0 # Impulsion vers le haut
+            if self.etat == 'MENU':
+                self.reset_game()
+            elif self.etat == 'JEU':
+                # Double saut interdit : il faut que la vitesse Y soit de 0
+                if self.joueur.vitesse[1] == 0:
+                    self.joueur.vitesse[1] = 15.0 # Impulsion du saut
+            elif self.etat == 'FIN':
+                self.reset_game()
 
 def main():
     g = Game()
