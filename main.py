@@ -24,8 +24,8 @@ class Game(object):
         self.obstacles = []
         self.program_id = None
 
-        self.is_fullscreen = True  # On démarre en plein écran
-        #Dimensions de la fenêtre lorsqu'on la met en fenêtré (qu'on appuie sur F11)
+        self.is_fullscreen = False  # On démarre en fenêtré maximisé
+        # Dimensions de la fenêtre lorsqu'on la met en fenêtré (qu'on appuie sur F11)
         self.windowed_width = 1280
         self.windowed_height = 720
         self.windowed_pos = (100, 100)
@@ -43,10 +43,13 @@ class Game(object):
         glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, GL.GL_TRUE)
         glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
         
-        # --- PASSAGE EN PLEIN ÉCRAN ---
+        # Plein écran fenêtré (Maximisé avec la barre de titre visible)
+        glfw.window_hint(glfw.MAXIMIZED, glfw.TRUE)
         monitor = glfw.get_primary_monitor()
         mode = glfw.get_video_mode(monitor)
-        window = glfw.create_window(mode.size.width, mode.size.height, 'Temple Run - OpenGL', monitor, None)
+        
+        # fenêtre normale
+        window = glfw.create_window(mode.size.width, mode.size.height, 'Temple Run - OpenGL', None, None)
         
         glfw.set_key_callback(window, self.key_callback)
         return window
@@ -72,7 +75,7 @@ class Game(object):
         self.vao_cube = load_to_gpu(cube[0], cube[1])
         self.vao_plan = load_to_gpu(plan[0], plan[1])
         
-        # Variables utiles pour ntriangles
+        # Variables utiles pour n triangles
         self.cube_triangles = cube[1].shape[0]
         self.plan_triangles = plan[1].shape[0]
 
@@ -90,19 +93,19 @@ class Game(object):
         self.joueur.vitesse = pyrr.Vector4([0, 0, self.vitesse_base, 0], dtype=np.float32) 
 
     def creer_terrain(self, texture):
-        # 1. Le "Pool" de sol (20 plaques suffisent si on les recycle en boucle)
+        # Le Pool de sol (20 plaques suffisent si on les recycle en boucle)
         for i in range(20):
             sol = Objet3D(
                 translation=pyrr.Vector4([0, 0, -i*10, 0], dtype=np.float32),
                 euler=pyrr.Vector3([np.pi/2, 0, 0], dtype=np.float32),
-                scaling=10.0, 
+                scaling=10.0, # Largeur de la piste = 10
                 vao=self.vao_plan,
                 ntriangles=self.plan_triangles,
                 program_id=self.program_id,
                 texture_id=texture)
             self.sols.append(sol)
 
-        # 2. Le "Pool" d'obstacles (10 obstacles gérés de manière dynamique)
+        # Le Pool d'obstacles (10 obstacles gérés de manière dynamique)
         self.last_obs_z = -30.0 # Le premier arrive un peu plus tard
         for i in range(10):
             # Espacement aléatoire avec un min (15) pour pouvoir sauter entre deux
@@ -116,6 +119,10 @@ class Game(object):
                 ntriangles=self.cube_triangles,
                 program_id=self.program_id,
                 texture_id=texture)
+            
+            # Écrase l'échelle par défaut pour faire un mur prenant toute la largeur (X=10)
+            obs.scaling = pyrr.Matrix44.from_scale([10.0, 1.0, 1.0], dtype=np.float32)
+            
             self.obstacles.append(obs)
 
     def reset_game(self):
@@ -178,12 +185,16 @@ class Game(object):
             self.joueur.translation[1] = 0.5
             self.joueur.vitesse[1] = 0
 
-        # Collision avec les obstacles (approximation radiale)
+        # Collision AABB (Boîte Englobante) avec les obstacles (Le mur)
         for obs in self.obstacles:
-            diff = self.joueur.translation - obs.translation
-            distance = np.linalg.norm(diff[:3])
+            pz = self.joueur.translation[2]
+            py = self.joueur.translation[1]
+            oz = obs.translation[2]
+            oy = obs.translation[1]
             
-            if distance < 0.9: 
+            # Vérification de chevauchement sur la profondeur (Z) et la hauteur (Y)
+            # On utilise 0.85 au lieu de 1.0 (0.5 rayon + 0.5 rayon) pour être un peu permissif !
+            if abs(pz - oz) < 0.85 and abs(py - oy) < 0.85:
                 self.etat = 'FIN'
                 print(f"\n{'='*30}")
                 print(f"GAME OVER ! Tu as percuté l'écureuil ! ")
@@ -225,13 +236,12 @@ class Game(object):
             for obs in self.obstacles:
                 obs.draw()
 
-            # À la fin de votre fonction run() dans main.py, juste avant glfw.swap_buffers(self.window) :
             if self.etat == 'JEU':
                 glfw.set_window_title(self.window, f"Temple Run - OpenGL | SCORE: {int(self.score)}")
             elif self.etat == 'FIN':
                 glfw.set_window_title(self.window, f"GAME OVER ! SCORE FINAL: {int(self.score)} - Appuyez sur ESPACE")
             else:
-                glfw.set_window_title(self.window, "Temple Run - OpenGL | Menu Principal")
+                glfw.set_window_title(self.window, "Temple Run - OpenGL | Menu Principal - Appuyez sur ESPACE")
 
             glfw.swap_buffers(self.window)
             glfw.poll_events()
@@ -241,7 +251,7 @@ class Game(object):
         if key == glfw.KEY_ESCAPE and action == glfw.PRESS:
             glfw.set_window_should_close(win, glfw.TRUE)
 
-        #Touche F11 pour passer de fenêtré à plein écran
+        # Touche F11 pour passer de fenêtré à plein écran exclusif
         if key == glfw.KEY_F11 and action == glfw.PRESS:
             monitor = glfw.get_primary_monitor()
             mode = glfw.get_video_mode(monitor)
@@ -259,7 +269,7 @@ class Game(object):
                 # Sauvegarder la position/taille fenêtrée actuelle avant de basculer
                 self.windowed_pos = glfw.get_window_pos(win)
                 self.windowed_width, self.windowed_height = glfw.get_window_size(win)
-                # Passer en plein écran
+                # Passer en plein écran exclusif
                 glfw.set_window_monitor(
                     win, monitor, 
                     0, 0, 
