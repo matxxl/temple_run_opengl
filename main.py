@@ -22,6 +22,8 @@ class Game(object):
 
         self.sols = []
         self.obstacles = []
+        self.fonds = [] # NOUVEAU : Liste pour les éléments du décor d'arrière-plan
+
         self.program_id = None
 
         self.is_fullscreen = False  # On démarre en fenêtré maximisé
@@ -48,7 +50,7 @@ class Game(object):
         monitor = glfw.get_primary_monitor()
         mode = glfw.get_video_mode(monitor)
         
-        # fenêtre normale
+        # Fenêtre normale
         window = glfw.create_window(mode.size.width, mode.size.height, 'Temple Run - OpenGL', None, None)
         
         glfw.set_key_callback(window, self.key_callback)
@@ -61,8 +63,8 @@ class Game(object):
 
     def init_programs(self):
         self.program_id = create_program_from_file('phong.vert', 'phong.frag')
-        # Horizon étendu pour voir les objets arriver de plus loin
-        proj = pyrr.Matrix44.perspective_projection(50, 1.33, 0.5, 150) 
+        # Horizon étendu pour voir les objets arriver de plus loin (jusqu'à 250m)
+        proj = pyrr.Matrix44.perspective_projection(50, 1.33, 0.5, 250) 
         send_uniform(self.program_id, "projection", proj)
         
     def init_data(self):
@@ -81,6 +83,7 @@ class Game(object):
 
         self.creer_joueur(texture_joueur)
         self.creer_terrain(texture_decor)
+        self.creer_fonds(texture_decor) # Appel de la nouvelle fonction
 
     def creer_joueur(self, texture):
         self.joueur = Objet3D(
@@ -122,8 +125,48 @@ class Game(object):
             
             # Écrase l'échelle par défaut pour faire un mur prenant toute la largeur (X=10)
             obs.scaling = pyrr.Matrix44.from_scale([10.0, 1.0, 1.0], dtype=np.float32)
-            
             self.obstacles.append(obs)
+
+    def creer_fonds(self, texture):
+        """ Crée de grands murs et un plancher lointain pour faire un arrière-plan immersif """
+        self.taille_fond = 60.0 # Chaque bloc de décor fait 60 unités de long
+        self.nb_fonds = 6       # 6 blocs suffisent pour couvrir l'horizon (6 * 60 = 360m)
+        
+        for i in range(self.nb_fonds):
+            # Le Mur Gauche
+            mur_gauche = Objet3D(
+                translation=pyrr.Vector4([-25.0, 15.0, -i * self.taille_fond, 0.0], dtype=np.float32),
+                euler=pyrr.Vector3([0, np.pi/2, 0], dtype=np.float32),
+                vao=self.vao_plan,
+                ntriangles=self.plan_triangles,
+                program_id=self.program_id,
+                texture_id=texture)
+            # On étire le plan : 60m de long, 40m de haut
+            mur_gauche.scaling = pyrr.Matrix44.from_scale([self.taille_fond, 40.0, 1.0], dtype=np.float32)
+            self.fonds.append(mur_gauche)
+
+            # Le Mur Droit
+            mur_droit = Objet3D(
+                translation=pyrr.Vector4([25.0, 15.0, -i * self.taille_fond, 0.0], dtype=np.float32),
+                euler=pyrr.Vector3([0, -np.pi/2, 0], dtype=np.float32),
+                vao=self.vao_plan,
+                ntriangles=self.plan_triangles,
+                program_id=self.program_id,
+                texture_id=texture)
+            mur_droit.scaling = pyrr.Matrix44.from_scale([self.taille_fond, 40.0, 1.0], dtype=np.float32)
+            self.fonds.append(mur_droit)
+            
+            # Le sol du fond
+            plancher = Objet3D(
+                translation=pyrr.Vector4([0.0, -15.0, -i * self.taille_fond, 0.0], dtype=np.float32),
+                euler=pyrr.Vector3([np.pi/2, 0, 0], dtype=np.float32),
+                vao=self.vao_plan,
+                ntriangles=self.plan_triangles,
+                program_id=self.program_id,
+                texture_id=texture)
+            # On étire le plan : 100m de large, 60m de long
+            plancher.scaling = pyrr.Matrix44.from_scale([100.0, self.taille_fond, 1.0], dtype=np.float32)
+            self.fonds.append(plancher)
 
     def reset_game(self):
         """ Réinitialise les variables pour une nouvelle partie """
@@ -132,11 +175,22 @@ class Game(object):
         self.joueur.translation = pyrr.Vector4([0, 0.5, 0, 0], dtype=np.float32)
         self.joueur.vitesse = pyrr.Vector4([0, 0, self.vitesse_base, 0], dtype=np.float32)
         
+        # Réinitialiser la position de chaque plaque de sol
+        for i, sol in enumerate(self.sols):
+            sol.translation = pyrr.Vector4([0, 0, -i*10, 0], dtype=np.float32)
+        
+        # Réinitialiser la position des obstacles
         self.last_obs_z = -30.0
         for obs in self.obstacles:
             espacement = random.uniform(15.0, 35.0)
             self.last_obs_z -= espacement
-            obs.translation[2] = self.last_obs_z
+            obs.translation = pyrr.Vector4([0, 0.5, self.last_obs_z, 0], dtype=np.float32)
+
+        # Réinitialiser la position des éléments du fond
+        for i in range(self.nb_fonds):
+            self.fonds[i*3].translation     = pyrr.Vector4([-25.0, 15.0, -i * self.taille_fond, 0.0], dtype=np.float32) # Mur gauche
+            self.fonds[i*3 + 1].translation = pyrr.Vector4([ 25.0, 15.0, -i * self.taille_fond, 0.0], dtype=np.float32) # Mur droit
+            self.fonds[i*3 + 2].translation = pyrr.Vector4([  0.0, -15.0, -i * self.taille_fond, 0.0], dtype=np.float32) # Plancher
 
     def update_terrain(self):
         """ Recyclage intelligent des objets qui passent derrière la caméra """
@@ -146,7 +200,6 @@ class Game(object):
         # Recyclage du sol
         for sol in self.sols:
             if sol.translation[2] > self.joueur.translation[2] + 15:
-                # On le renvoie tout au bout de la file
                 sol.translation[2] -= len(self.sols) * 10.0
 
         # Recyclage des obstacles
@@ -155,6 +208,13 @@ class Game(object):
                 espacement = random.uniform(15.0, 35.0)
                 self.last_obs_z -= espacement
                 obs.translation[2] = self.last_obs_z
+
+        # NOUVEAU : Recyclage du fond (murs + plancher)
+        for fond in self.fonds:
+            # Dès qu'un grand panneau passe derrière le joueur...
+            if fond.translation[2] > self.joueur.translation[2] + self.taille_fond:
+                # ... on le renvoie à l'autre bout !
+                fond.translation[2] -= self.nb_fonds * self.taille_fond
 
     def dynamic_keys(self, dt):
         if self.etat != 'JEU':
@@ -173,7 +233,7 @@ class Game(object):
 
         # Augmentation progressive de la difficulté (le joueur accélère)
         self.joueur.vitesse[2] -= 0.5 * dt 
-        self.score += dt * abs(self.joueur.vitesse[2]) # Le score monte plus vite si tu vas vite !
+        self.score += dt * abs(self.joueur.vitesse[2]) 
 
         # Schéma d'Euler pour la Gravité
         gravity = pyrr.Vector4([0, -40.0, 0, 0], dtype=np.float32)
@@ -193,7 +253,6 @@ class Game(object):
             oy = obs.translation[1]
             
             # Vérification de chevauchement sur la profondeur (Z) et la hauteur (Y)
-            # On utilise 0.85 au lieu de 1.0 (0.5 rayon + 0.5 rayon) pour être un peu permissif !
             if abs(pz - oz) < 0.85 and abs(py - oy) < 0.85:
                 self.etat = 'FIN'
                 print(f"\n{'='*30}")
@@ -214,13 +273,13 @@ class Game(object):
             dt = now - tframe
             tframe = now
 
-            # Modification de la couleur d'ambiance selon l'état du jeu
+            # Modification de la couleur d'ambiance (Le ciel du canyon)
             if self.etat == 'MENU':
-                GL.glClearColor(0.2, 0.6, 0.8, 1.0) # Écran d'accueil Bleu clair
+                GL.glClearColor(0.2, 0.6, 0.8, 1.0) 
             elif self.etat == 'JEU':
-                GL.glClearColor(0.05, 0.1, 0.2, 1.0) # En jeu : Sombre/Nuit
+                GL.glClearColor(0.05, 0.1, 0.2, 1.0) 
             elif self.etat == 'FIN':
-                GL.glClearColor(0.8, 0.2, 0.2, 1.0) # Game Over : Rouge
+                GL.glClearColor(0.8, 0.2, 0.2, 1.0) 
 
             GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
 
@@ -229,13 +288,20 @@ class Game(object):
                 self.physique(dt)
                 self.update_terrain()
 
-            # On affiche toujours les éléments pour faire un fond esthétique
+            # --- AFFICHAGE DES OBJETS ---
             self.joueur.draw()
+            
             for sol in self.sols:
                 sol.draw()
+                
             for obs in self.obstacles:
                 obs.draw()
+                
+            # NOUVEAU : Affichage des éléments du décor lointain
+            for fond in self.fonds:
+                fond.draw()
 
+            # Affichage du score et de l'état dans la barre de titre
             if self.etat == 'JEU':
                 glfw.set_window_title(self.window, f"Temple Run - OpenGL | SCORE: {int(self.score)}")
             elif self.etat == 'FIN':
@@ -247,17 +313,14 @@ class Game(object):
             glfw.poll_events()
     
     def key_callback(self, win, key, scancode, action, mods):
-        # Touche Echap pour quitter à tout moment
         if key == glfw.KEY_ESCAPE and action == glfw.PRESS:
             glfw.set_window_should_close(win, glfw.TRUE)
 
-        # Touche F11 pour passer de fenêtré à plein écran exclusif
         if key == glfw.KEY_F11 and action == glfw.PRESS:
             monitor = glfw.get_primary_monitor()
             mode = glfw.get_video_mode(monitor)
 
             if self.is_fullscreen:
-                # Passer en mode fenêtré
                 glfw.set_window_monitor(
                     win, None, 
                     self.windowed_pos[0], self.windowed_pos[1], 
@@ -266,10 +329,8 @@ class Game(object):
                 )
                 self.is_fullscreen = False
             else:
-                # Sauvegarder la position/taille fenêtrée actuelle avant de basculer
                 self.windowed_pos = glfw.get_window_pos(win)
                 self.windowed_width, self.windowed_height = glfw.get_window_size(win)
-                # Passer en plein écran exclusif
                 glfw.set_window_monitor(
                     win, monitor, 
                     0, 0, 
@@ -278,18 +339,15 @@ class Game(object):
                 )
                 self.is_fullscreen = True
             
-            # On ajuste le Viewport d'OpenGL à la nouvelle taille
             width, height = glfw.get_framebuffer_size(win)
             GL.glViewport(0, 0, width, height)
 
-        # La touche "Espace" pour sauter
         if key == glfw.KEY_SPACE and action == glfw.PRESS:
             if self.etat == 'MENU':
                 self.reset_game()
             elif self.etat == 'JEU':
-                # Double saut interdit : il faut que la vitesse Y soit de 0
                 if self.joueur.vitesse[1] == 0:
-                    self.joueur.vitesse[1] = 15.0 # Impulsion du saut
+                    self.joueur.vitesse[1] = 15.0 
             elif self.etat == 'FIN':
                 self.reset_game()
 
