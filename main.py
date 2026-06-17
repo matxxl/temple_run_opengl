@@ -17,6 +17,7 @@ class Game(object):
         # Machine d'état du jeu
         self.etat = 'MENU' # États possibles: 'MENU', 'JEU', 'FIN'
         self.score = 0
+        self.meilleur_score = 0   #variable qui stocke le record
         self.vitesse_base = -15.0 # Vitesse de départ
         self.last_obs_z = 0.0
 
@@ -255,6 +256,11 @@ class Game(object):
             # Vérification de chevauchement sur la profondeur (Z) et la hauteur (Y)
             if abs(pz - oz) < 0.85 and abs(py - oy) < 0.85:
                 self.etat = 'FIN'
+
+                #sauvegarde du meilleur score
+                if int(self.score) > self.meilleur_score:
+                    self.meilleur_score = int(self.score)
+
                 print(f"\n{'='*30}")
                 print(f"GAME OVER ! Tu as percuté l'écureuil ! ")
                 print(f"SCORE FINAL : {int(self.score)} ")
@@ -303,9 +309,12 @@ class Game(object):
 
             # Affichage du score et de l'état dans la barre de titre
             if self.etat == 'JEU':
-                glfw.set_window_title(self.window, f"Temple Run - OpenGL | SCORE: {int(self.score)}")
+                if self.meilleur_score == 0:        #on n'affiche pas "MEILLEUR SCORE" sur la 1ère run
+                    glfw.set_window_title(self.window, f"Temple Run - OpenGL | SCORE: {int(self.score)}")
+                else:
+                    glfw.set_window_title(self.window, f"Temple Run - OpenGL | SCORE: {int(self.score)} | MEILLEUR: {self.meilleur_score}")
             elif self.etat == 'FIN':
-                glfw.set_window_title(self.window, f"GAME OVER ! SCORE FINAL: {int(self.score)} - Appuyez sur ESPACE")
+                glfw.set_window_title(self.window, f"GAME OVER ! SCORE FINAL: {int(self.score)} | MEILLEUR SCORE: {self.meilleur_score} - Appuyez sur ESPACE")
             else:
                 glfw.set_window_title(self.window, "Temple Run - OpenGL | Menu Principal - Appuyez sur ESPACE")
 
