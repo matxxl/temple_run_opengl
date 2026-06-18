@@ -15,8 +15,7 @@ out vec3 coordonnee_3d;
 void main (void)
 {
 
-  // Passage de la position à la variable interpolée
-  // qui sera utilisée par le fragment shader
+  // Passage de la position à la variable interpolée qui sera utilisée par le fragment shader
   coordonnee_3d = position;
 
   //Coordonnees du sommet

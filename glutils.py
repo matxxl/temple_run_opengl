@@ -8,7 +8,7 @@ import pyrr
 def draw_text_to_texture(text, width=256, height=64):
     """ Génère une texture OpenGL contenant le texte spécifié """
     from PIL import ImageDraw, ImageFont
-    # Créer une image transparente
+    # Création d'une image vierge transparente au format RGBA (Red, Green, Blue, Alpha)
     im = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(im)
     

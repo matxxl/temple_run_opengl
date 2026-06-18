@@ -25,10 +25,11 @@ void main (void)
   float specular = 0.2*pow(clamp(dot(r,o),0.0,1.0),128.0);
   float ambiant  = 0.2;
 
-  // CORRECTION ICI : L'Alpha passe à 1.0 pour que les objets soient visibles !
+  //L'alpha passe à 1.0 pour que les objets soient visibles
   vec4 white = vec4(1.0, 1.0, 1.0, 1.0);
   vec4 color_texture = texture(tex, vtex);
-  vec4 color_final = vec4(vcouleur, 1.0) * color_texture;
+  //vec4 color_final = vec4(vcouleur, 1.0) * color_texture;       ancienne couleur
+  vec4 color_final = color_texture;
 
   color = (ambiant+diffuse)*color_final+specular*white;
 }
